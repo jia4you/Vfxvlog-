@@ -1,0 +1,102 @@
+from flask import Flask, request, send_file, render_template_string
+from moviepy.editor import *
+from werkzeug.utils import secure_filename
+import os
+
+app = Flask(__name__)
+
+UPLOAD_FOLDER = 'uploads'
+OUTPUT_FILE = 'output.mp4'
+app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
+
+if not os.path.exists(UPLOAD_FOLDER):
+    os.makedirs(UPLOAD_FOLDER)
+
+HTML = """
+<!DOCTYPE html>
+<html>
+<head>
+    <title>🎬 Super VFX Video Maker</title>
+</head>
+<body style="font-family:Arial; padding:20px;">
+    <h2>🎞️ <b>Super VFX Video Maker</b></h2>
+    <p>Create video preview with your own content.</p>
+    <form method="POST" enctype="multipart/form-data">
+        Duration (sec): <input type="number" name="duration" value="5"><br><br>
+        Watermark Text: <input type="text" name="watermark" value="My Video"><br><br>
+        Upload Image or Video: <input type="file" name="file"><br><br>
+        Add Background Music? <input type="checkbox" name="music" value="yes"><br>
+        Apply Grayscale Filter? <input type="checkbox" name="filter" value="yes"><br><br>
+        <input type="submit" value="Generate Video">
+    </form>
+
+    {% if video_url %}
+    <h3>🎥 Output:</h3>
+    <video width="320" height="240" controls>
+        <source src="{{ video_url }}" type="video/mp4">
+    </video>
+    {% endif %}
+</body>
+</html>
+"""
+
+@app.route('/', methods=['GET', 'POST'])
+def index():
+    video_url = None
+
+    if request.method == 'POST':
+        # Handle duration safely
+        duration_raw = request.form.get('duration', '').strip()
+        try:
+            duration = int(duration_raw)
+            if duration <= 0:
+                duration = 5
+        except:
+            duration = 5
+
+        watermark_text = request.form.get('watermark', '')
+        add_music = request.form.get('music') == 'yes'
+        apply_filter = request.form.get('filter') == 'yes'
+
+        uploaded_file = request.files.get('file')
+        if uploaded_file:
+            filename = secure_filename(uploaded_file.filename)
+            filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+            uploaded_file.save(filepath)
+
+            ext = os.path.splitext(filename)[1].lower()
+            output_path = os.path.join(app.config['UPLOAD_FOLDER'], OUTPUT_FILE)
+
+            if ext in ['.jpg', '.jpeg', '.png']:
+                clip = ImageClip(filepath, duration=duration).set_fps(24)
+            elif ext in ['.mp4', '.mov', '.avi']:
+                clip = VideoFileClip(filepath).subclip(0, min(duration, VideoFileClip(filepath).duration))
+            else:
+                return "Unsupported file format."
+
+            if apply_filter:
+                clip = clip.fx(vfx.blackwhite)
+
+            if watermark_text:
+                txt = TextClip(watermark_text, fontsize=24, color='white').set_pos("bottom").set_duration(clip.duration)
+                clip = CompositeVideoClip([clip, txt])
+
+            if add_music:
+                # Just using same video sound if exists
+                try:
+                    audioclip = AudioFileClip(filepath).subclip(0, clip.duration)
+                    clip = clip.set_audio(audioclip)
+                except:
+                    pass
+
+            clip.write_videofile(output_path, codec='libx264', audio=True)
+            video_url = '/' + output_path
+
+    return render_template_string(HTML, video_url=video_url)
+
+@app.route('/uploads/<path:filename>')
+def serve_file(filename):
+    return send_file(os.path.join(UPLOAD_FOLDER, filename))
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=45267, debug=True)
